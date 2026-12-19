@@ -57,6 +57,12 @@ textarea{flex:1;resize:none;border:0;outline:0;background:none;color:var(--text)
 #send{width:36px;height:36px;border-radius:50%;background:var(--text);color:var(--bg);font-size:18px;flex-shrink:0}
 #send:disabled{opacity:.25;cursor:default}
 .fine{text-align:center;font-size:12px;color:var(--muted);padding-top:8px}
+.att{display:flex;flex-wrap:wrap;gap:6px;max-width:768px;margin:0 auto 6px}
+.pill{background:var(--bubble);border-radius:12px;padding:4px 10px;font-size:13px;display:flex;gap:8px;align-items:center}
+.pill button{color:var(--muted)}
+#clip{width:36px;height:36px;border-radius:50%;font-size:18px;flex-shrink:0;margin-left:-10px}
+#clip:hover{background:var(--hover)}
+.fl{font-size:13px;color:var(--muted);margin-top:4px}
 @media(max-width:720px){#side{position:fixed;inset:0 auto 0 0;z-index:5;box-shadow:2px 0 20px #0004;padding-top:calc(10px + env(safe-area-inset-top,0px))}#side.hide{margin-left:-270px}}
 </style>
 </head>
@@ -73,27 +79,29 @@ textarea{flex:1;resize:none;border:0;outline:0;background:none;color:var(--text)
   <header><button class="ic" id="tog" aria-label="Toggle sidebar">☰</button><span class="ttl">Zamlod</span></header>
   <div id="feed"></div>
   <div id="composer">
-    <div class="box"><textarea id="in" rows="1" placeholder="Message Zamlod"></textarea><button id="send" disabled aria-label="Send">↑</button></div>
+    <div class="att" id="att"></div>
+    <div class="box"><button id="clip" aria-label="Attach file">📎</button><input type="file" id="file" multiple hidden accept="image/*,.pdf,.txt,.md,.csv,.json,.js,.py,.html,.css"><textarea id="in" rows="1" placeholder="Message Zamlod"></textarea><button id="send" disabled aria-label="Send">↑</button></div>
     <div class="fine">Zamlod can make mistakes. Check important info.</div>
   </div>
 </div>
 <script>
 (function(){
-var API_BASE="https://zamlod.onrender.com";
+var API_BASE="https://YOUR-APP.onrender.com";
 var $=function(i){return document.getElementById(i)};
-var chats=[],cur=null,busy=false,ctrl=null,sample=null,KEY="zamlod:chats";
+var chats=[],cur=null,busy=false,ctrl=null,sample=null,pend=[],KEY="zamlod:chats";
 var SYS="You are Zamlod, a friendly, capable AI assistant. Answer clearly and concisely. Use short paragraphs, and fenced code blocks for code. Reply in the user’s language.";
 try{chats=JSON.parse(localStorage.getItem(KEY)||"[]")||[]}catch(e){chats=[]}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(chats.slice(0,40)))}catch(e){}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(chats.slice(0,40),function(k,v){return(k==="data"||k==="text")?undefined:v}))}catch(e){}}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 
 function inline(p,s){
-  var re=/(`[^`]+`|\*\*[^*]+\*\*)/g,parts=s.split(re);
+  var re=/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g,parts=s.split(re);
   parts.forEach(function(x){
     if(!x)return;
     if(x[0]==="`"&&x.length>2)p.appendChild(el("code",null,x.slice(1,-1)));
     else if(x.indexOf("**")===0&&x.length>4)p.appendChild(el("strong",null,x.slice(2,-2)));
+    else if(x[0]==="*"&&x.length>2&&x[x.length-1]==="*")p.appendChild(el("em",null,x.slice(1,-1)));
     else p.appendChild(document.createTextNode(x));
   });
 }
@@ -124,7 +132,7 @@ function drawList(){
 function addMsg(col,m,last){
   var row=el("div","msg "+(m.role==="user"?"user":"bot"));
   var body=el("div","body");
-  if(m.role==="user"){body.textContent=m.content}
+  if(m.role==="user"){body.textContent=m.content;if(m.files&&m.files.length)body.appendChild(el("div","fl","📎 "+m.files.map(function(f){return f.name}).join(", ")))}
   else{row.appendChild(el("div","av","Z"));render(body,m.content);if(m.content&&!busy){var a=el("div","acts"),cp=el("button",null,"Copy");cp.onclick=function(){try{navigator.clipboard.writeText(m.content).then(function(){cp.textContent="Copied"}).catch(function(){})}catch(e){}};a.appendChild(cp);if(last){var rg=el("button",null,"Regenerate");rg.onclick=function(){var u=cur.msgs[cur.msgs.length-2];if(!u||busy)return;cur.msgs.splice(-2);$("in").value=u.content;send()};a.appendChild(rg)}body.appendChild(a)}}
   row.appendChild(body);col.appendChild(row);return body;
 }
@@ -146,9 +154,9 @@ function fresh(){if(busy)return;cur=null;drawList();drawFeed();$("in").focus();i
 
 async function send(){
   var inp=$("in"),text=inp.value.trim();
-  if(!text||busy)return;
-  if(!cur){cur={id:uid(),title:text.slice(0,40),msgs:[]};chats.unshift(cur)}
-  cur.msgs.push({role:"user",content:text});
+  if((!text&&!pend.length)||busy)return;
+  if(!cur){cur={id:uid(),title:(text||"Attachment").slice(0,40),msgs:[]};chats.unshift(cur)}
+  cur.msgs.push({role:"user",content:text||"(see attached)",files:pend});pend=[];drawAtt();
   inp.value="";inp.style.height="auto";upd();
   drawList();drawFeed();
   var col=document.querySelector("#feed .col"),f=$("feed");
@@ -156,7 +164,7 @@ async function send(){
   var body=addMsg(col,bot);body.classList.add("dots");f.scrollTop=f.scrollHeight;
   busy=true;upd();
   try{
-    var h=cur.msgs.slice(-20).map(function(m){return{role:m.role,content:m.content}});
+    var h=cur.msgs.slice(-20).map(function(m){var c=m.content,fs=[];(m.files||[]).forEach(function(f){if(f.text)c+="\n\n[File: "+f.name+"]\n"+f.text;else if(f.data)fs.push({mime:f.mime,data:f.data})});return{role:m.role,content:c,files:fs}});
     while(h.length&&h[0].role!=="user")h.shift();
     var P={balanced:"",concise:" Keep every answer very short.",detailed:" Give thorough, step-by-step answers.",playful:" Be witty and playful."};
     h[0]={role:"user",content:SYS+P[$("style").value]+"\n\nConversation starts here.\n\n"+h[0].content};
@@ -171,8 +179,18 @@ async function send(){
   if(!bot.content)bot.content="…";
   cur.msgs.push(bot);busy=false;ctrl=null;save();drawFeed();upd();
 }
-function upd(){$("send").disabled=busy||!$("in").value.trim();$("send").textContent=busy?"■":"↑";$("send").disabled=!busy&&!$("in").value.trim()}
+function upd(){$("send").disabled=busy||!$("in").value.trim();$("send").textContent=busy?"■":"↑";$("send").disabled=!busy&&!$("in").value.trim()&&!pend.length}
 
+function note(t){$("att").appendChild(el("div","pill",t));setTimeout(drawAtt,3500)}
+function drawAtt(){var a=$("att");a.textContent="";pend.forEach(function(f,i){var p=el("div","pill",f.name);var x=el("button",null,"✕");x.setAttribute("aria-label","Remove");x.onclick=function(){pend.splice(i,1);drawAtt()};p.appendChild(x);a.appendChild(p)});upd()}
+function addFiles(list){Array.from(list).slice(0,Math.max(0,5-pend.length)).forEach(function(f){
+  var bin=/^image\//.test(f.type)||f.type==="application/pdf";
+  if(f.size>(bin?5e6:3e5)){note(f.name+" is too big ("+(bin?"5 MB":"300 KB")+" max)");return}
+  var r=new FileReader();
+  r.onload=function(){if(bin)pend.push({name:f.name,mime:f.type,data:String(r.result).split(",")[1]});else pend.push({name:f.name,mime:f.type||"text/plain",text:String(r.result)});drawAtt()};
+  if(bin)r.readAsDataURL(f);else r.readAsText(f)})}
+$("clip").onclick=function(){$("file").click()};
+$("file").onchange=function(){addFiles(this.files);this.value=""};
 $("send").onclick=function(){if(busy){if(ctrl)ctrl.abort();return}send()};
 $("in").addEventListener("input",function(){this.style.height="auto";this.style.height=Math.min(this.scrollHeight,200)+"px";upd()});
 $("in").addEventListener("keydown",function(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}});
